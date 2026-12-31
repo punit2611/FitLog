@@ -92,7 +92,7 @@ function login() {
     Object.assign(config, { url, apikey: f.apikey.trim() });
     $(".primary").disabled = true;
     try {
-      const s = await token({ email: f.email, password: f.password });
+      const s = await token({ email: f.email.trim(), password: f.password });
       if (
         (await api("/rest/v1/rpc/pulse_allowed", {}, s.access_token)) !== true
       )
@@ -129,6 +129,20 @@ async function api(path, body, jwt) {
     [400, 401, 403].includes(res.status)
   ) {
     throw new Error("Sign in again to resume sync.", { cause: "revoked" });
+  }
+  if (!res.ok && path === "/auth/v1/token?grant_type=password") {
+    let code;
+    try {
+      code = JSON.parse(data)?.error_code;
+    } catch {
+      // Non-JSON responses use the generic HTTP error below.
+    }
+    if (code === "invalid_credentials")
+      throw Error("Check your FitLog email and password. Use the login you created under Authentication → Users.");
+    if (code === "email_not_confirmed")
+      throw Error("Confirm your FitLog email before signing in.");
+    if (res.status === 429)
+      throw Error("Too many attempts. Wait a few minutes before signing in again.");
   }
   if (!res.ok)
     throw Error(
@@ -1965,6 +1979,8 @@ start();
 // Safari moves the visual viewport when its keyboard opens. Keep the dialog
 // and the focused field inside the visible area, above the submit action.
 function fitViewport() {
+  // Let Safari handle keyboard scrolling on the standalone sign-in form.
+  if (document.getElementById("signin")) return;
   const view = window.visualViewport;
   const height = view?.height || innerHeight;
   const offset = view?.offsetTop || 0;

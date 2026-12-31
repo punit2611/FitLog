@@ -1290,13 +1290,13 @@ button {
   body:has(main form :is(input, textarea, select, .primary):focus, main form .primary:active) nav {
     visibility: hidden;
   }
-  main form:focus-within > .primary,main form > .primary:active {
+  main form:not(#signin):focus-within > .primary,main form:not(#signin) > .primary:active {
     position: sticky;
     bottom: calc(var(--covered, 0px) + 5px);
     z-index: 5;
     box-shadow: 0 4px 0 4px var(--card);
   }
-  html:has(main input:focus, main textarea:focus) {
+  html:has(main input:focus, main textarea:focus):not(:has(#signin)) {
     scroll-padding-bottom: calc(var(--covered, 0px) + 94px);
   }
   textarea {
