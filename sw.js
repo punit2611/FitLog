@@ -1,7 +1,7 @@
 // Increment the release on every deployment, including changes to data files.
 const scope = self.registration.scope;
 const prefix = "fitlog:" + scope + ":";
-const version = prefix + "9";
+const version = prefix + "9-flat";
 const files = [
   "./",
   "index.html",
@@ -11,10 +11,10 @@ const files = [
   "progress.js",
   "landscape.svg",
   "quotes.js",
-  "fonts/cormorant-garamond.woff2",
-  "fonts/cormorant-italic.woff2",
-  "fonts/inter.woff2",
-  "fonts/jetbrains-mono.woff2",
+  "cormorant-garamond.woff2",
+  "cormorant-italic.woff2",
+  "inter.woff2",
+  "jetbrains-mono.woff2",
   "192.png",
   "512.png",
   "manifest.webmanifest",
