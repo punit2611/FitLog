@@ -1,0 +1,13 @@
+{
+  "name": "JP's FitLog",
+  "short_name": "JP's FitLog",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0D151C",
+  "theme_color": "#0D151C",
+  "icons": [
+    { "src": "192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
