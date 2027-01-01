@@ -1,5 +1,18 @@
 -- Apply once on the existing FitLog project. Keep email registration OFF until tested.
 begin;
+-- Abort before creating new objects if this is not the secured RC9 database.
+do $check$
+begin
+ if not exists (select 1 from pg_class where oid='public.pulse_records'::regclass and relrowsecurity)
+ or not exists (select 1 from pg_policy where polrelid='public.pulse_records'::regclass
+    and polname='fitlog_owner_guard' and not polpermissive and polcmd='*')
+ or has_table_privilege('anon','public.pulse_records','SELECT,INSERT,UPDATE,DELETE')
+ or has_function_privilege('anon','public.pulse_allowed()','EXECUTE')
+ or not has_function_privilege('authenticated','public.pulse_allowed()','EXECUTE') then
+    raise exception 'Stop: verify original FitLog owner restrictions before continuing.';
+ end if;
+end
+$check$;
 create function public.fit_verified() returns boolean
 language sql stable security definer set search_path='' as $$
   select exists(select from auth.users u where u.id=auth.uid()
@@ -63,5 +76,23 @@ begin
 end $$;
 revoke all on function public.fit_totals(),public.fit_delete_self() from public,anon;
 grant execute on function public.fit_totals(),public.fit_delete_self() to authenticated;
+do $check$
+declare t regclass;
+begin
+ foreach t in array array['public.fit_entries'::regclass,'public.fit_vaults'::regclass] loop
+  if not (select relrowsecurity from pg_class where oid=t)
+     or (select count(*) from pg_policy where polrelid=t) <> 1
+     or has_any_column_privilege('anon',t,'SELECT,INSERT,UPDATE,REFERENCES')
+     or has_table_privilege('anon',t,'DELETE,TRUNCATE')
+     or has_table_privilege('authenticated',t,'DELETE,TRUNCATE') then
+    raise exception 'Unsafe privileges on %', t;
+  end if;
+ end loop;
+ if has_function_privilege('anon','public.fit_delete_self()','EXECUTE')
+    or has_function_privilege('anon','public.fit_totals()','EXECUTE') then
+   raise exception 'Unsafe privileges on FitLog account functions';
+ end if;
+end
+$check$;
 notify pgrst,'reload schema';
 commit;

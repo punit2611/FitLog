@@ -13,6 +13,14 @@ create function auth.uid() returns uuid language sql as $$select current_setting
 create table auth.sessions(id uuid primary key,user_id uuid,created_at timestamptz);
 create function auth.jwt() returns jsonb language sql as $$select jsonb_build_object('session_id',auth.uid())$$;
 create function public.pulse_allowed() returns boolean language sql as $$select auth.uid()='${a}'::uuid$$;`);
+await db.exec(`create table public.pulse_records(id text);
+alter table public.pulse_records enable row level security;
+create policy fitlog_owner_guard on public.pulse_records as restrictive for all to authenticated using(public.pulse_allowed());
+revoke all on function public.pulse_allowed() from public,anon;
+grant execute on function public.pulse_allowed() to authenticated;
+grant select on public.pulse_records to anon;`);
+await assert.rejects(db.exec(readFileSync("deployment/public.sql","utf8")),/owner restrictions/);
+await db.exec("rollback; revoke select on public.pulse_records from anon;");
 await db.exec(readFileSync("deployment/public.sql", "utf8"));
 const run = (s) => db.exec(s),
   get = async (s) => (await db.query(s)).rows;
