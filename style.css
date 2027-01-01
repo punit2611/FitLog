@@ -1649,3 +1649,9 @@ dialog .step input:focus{outline:2px solid var(--accent-primary);outline-offset:
   dialog .step button{width:44px}
   dialog .step label{font-size:14px;grid-template-columns:minmax(0,1fr) minmax(76px,1.2fr)}
 }
+#signin .agree{display:flex;align-items:flex-start;gap:12px}
+#signin .agree input{width:24px;min-width:24px;height:24px;min-height:24px;margin:0}
+#signin .secret{display:block;overflow-wrap:anywhere;user-select:all;padding:14px;margin:16px 0;background:var(--bg);font:16px/1.6 var(--mono)}
+#signin .link{margin:6px 0;width:100%}
+#signin details p{font-size:15px;line-height:1.55}
+dialog a{color:var(--accent)}

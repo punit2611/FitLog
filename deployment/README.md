@@ -1,0 +1,29 @@
+# FitLog public vault candidate
+
+Staged for the existing RC9 Supabase project. Keep this branch separate from the Pages source until the database and account tests below succeed. Do not deploy the older owner-only JS after enabling registration.
+
+## Data and access
+
+- A new account signs up with email and password, confirms its email, signs in and saves a device-generated random 256-bit vault key. Copy it to a password manager before confirming. A new device needs both login and key. Offline reopening requires an authenticated local profile and the key. Locking reloads the app. Sign-out clears the current device's vault copy after a pending-write warning.
+- The key is independent of Supabase authentication. Password recovery and support cannot restore a missing key. The app does not save the vault key. Clipboard contents, downloaded exports, password managers and other copies are the user's responsibility.
+- Web Crypto HKDF-SHA-256 separates AES-256-GCM and HMAC-SHA-256 keys per account. Each record and the key check use independent random 96-bit nonces. Authenticated data binds version, user ID and context, including opaque record ID and stamp for records. The payload includes the original ID and deletion flag. Sync uses tombstones and newest timestamp wins, with the first server write retained on ties.
+- The operator sees account email, user ID, account and security activity, consent timestamp, sync times, opaque record IDs, ciphertext lengths and counts. Auth session credentials persist in browser storage for offline continuity. Health entries are decrypted in memory. Uploaded records and the new IndexedDB store contain encrypted content.
+- A database dump alone does not provide decryption keys. An administrator able to change delivered JavaScript, an untrusted script on the same origin, a compromised device or a party with a key could access plaintext. The design does not prevent deletion, rollback or denial of service by a privileged operator. Use a dedicated HTTPS origin, a trusted build and review of all origin content. This is not an independent security audit.
+- Settings offers owner-only aggregate statistics and opens Supabase Authentication for account management. The owner role is pinned by the original pulse_allowed() function. Regular users can export or delete their own account after password reauthentication. An account deletion cannot wipe offline devices, private exports or provider backups immediately. The original administrator is protected from self-deletion to avoid loss of the original records.
+
+## Release order
+
+1. Sync and export private RC9 JSON backups from every existing device, including offline devices. Keep these files private. Keep the original owner and project. Do not clear app storage.
+2. Confirm the current owner-only policies and pulse_allowed() are intact. Apply deployment/public.sql once in the existing project. It adds two tables and functions without altering legacy data or policies. Registration stays off. Do not grant anon access to the tables. Keep email confirmation on, anonymous sign-in off and the Data API enabled.
+3. Test a private HTTPS staging deployment with the owner and a temporary confirmed account created in the dashboard. Use isolated browsers. Check that /rest/v1/fit_vaults, fit_entries and the fit_verified, fit_totals and fit_delete_self RPCs are available to authenticated users. Test disallowed reads and writes across accounts, unauthorized API calls, password recovery, account deletion with a disposable user and sync with a wrong key. Check actual stored data is ciphertext. Keep secrets out of logs and screenshots.
+4. Verify production email delivery with your own SMTP service for non-team recipients, allow only trusted redirect URLs, configure abuse protections and rate limits. Review operator contact, retention, applicable privacy requirements, age policy and incident response before inviting public users. The included notice is technical information. Review it for your service.
+5. After owner backup verification, publish the client while registration is disabled. New vaults begin empty. On the original owner's device, sign in, create one vault, keep the key, close onboarding and choose Settings → Import private RC9 records. Repeat with the same key on each device holding unsynced RC9 changes. The importer copies newer records and tombstones and never deletes the old copies. Verify counts, entries, settings and timestamps from a second device using the same key. Old RC9 plaintext remains in its original local and server stores. Retire those copies only after separate owner verification and authorization. Do not run destructive cleanup automatically.
+6. Verify real iPhone Safari installation, offline edit and restart, retries, second device and backup restore. Stop outdated clients. Only then enable confirmed email registration, test registration with an external address and keep monitoring email limits, quotas and errors.
+
+## Rollback
+
+Disable registration first. Preserve the new tables and all device data. Revert frontend only if necessary. RC9 cannot read new encrypted vaults. Keep keys and backups and reconcile any old-device edits before switching again.
+
+## Reproduce local tests
+
+Run python qa/browser.py chromium and python qa/browser.py webkit from the repository root with Playwright, system Chromium and Playwright WebKit available. The tests build temporary copies pointed at a reserved invalid host and intercept Auth and REST responses. Chromium exercises offline reopening. WebKit uses a blocked service worker for deterministic network interception. Run node qa/isolation.mjs with @electric-sql/pglite installed outside the public site. The database suite uses simulated auth roles and session identities. Never commit any credentials or personal data.

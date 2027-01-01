@@ -57,8 +57,8 @@ const shift = (i) => {
   return local(d).slice(0, 10);
 };
 const project = Object.freeze({"url": "https://gvdjnfpdpoyfchtjihwv.supabase.co", "apikey": "sb_publishable_KcXk4BNtNeTV5JsroHr63Q_JcnBWR2G"});
-const key = "pulseLogin",
-  config = JSON.parse(localStorage.pulseConfig || "null") || { ...project };
+const key = "fitlogVaultSession", config = project;
+let isAdmin=false, unlocked=false;
 // Dashboard recovery emails use an implicit Supabase redirect. Never store
 // this session or send a recovery credential to a user-editable endpoint.
 function recoveryLink() {
@@ -68,6 +68,11 @@ function recoveryLink() {
       !query.has("error") && fragment.get("type") !== "recovery") return false;
   history.replaceState(null, "", location.pathname);
   const valid = fragment.get("type") === "recovery" && !fragment.has("error");
+  if (fragment.get("type")==="signup" && fragment.get("access_token") && !fragment.has("error")) {
+    login();
+    $("#signin [role=alert]").textContent="Email link received. Sign in to continue.";
+    return true;
+  }
   const access = valid && fragment.get("access_token");
   fragment.delete("refresh_token");
   fragment.delete("access_token");
@@ -96,7 +101,7 @@ async function recoverPassword(access) {
     body: JSON.stringify(body),
   });
   try {
-    const allowed = await send("/rest/v1/rpc/pulse_allowed", "POST", {});
+    const allowed = await send("/rest/v1/rpc/fit_verified", "POST", {});
     if (!allowed.ok || (await allowed.json()) !== true)
       return finish("Link unavailable", allowed.status >= 500 ?
         "Could not verify your account. Request a fresh link when online." : expired);
@@ -147,46 +152,23 @@ function login() {
  <label>Email address<div class="input">${icon("mail")}<input name="email" type="email" autocomplete="username" placeholder="you@example.com" required></div></label>
  <label>Password<div class="input">${icon("lock")}<input name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>${btn(icon("eye") + '<span class="sr">Show or hide password</span>', "eye")}</div></label>
  <button class="primary">Sign in ${icon("arrow")}</button>
- <details><summary>Connection settings</summary>${field("Supabase project URL", "url", config.url, "url")}${field("Publishable key", "apikey", config.apikey)}</details>
- <div role="alert"></div></form></section><footer>${icon("lock")} Private by design <b>·</b> Offline after first login</footer></div>`;
+ <button type="button" class="link" id="create">Create account</button><button type="button" class="link" id="forgot">Forgot password?</button>
+  <div role="alert"></div></form></section><footer>${icon("lock")} Private by design <b>·</b> Offline after first login</footer></div>`;
 
   if (sessionStorage.fitlogExpired)
     $("[role=alert]").textContent =
       "Sign in again to resume sync. Your local records are still on this device.";
-  $("#signin").addEventListener(
-    "invalid",
-    (e) => {
-      if (e.target.closest("details")) $("details").open = true;
-    },
-    true,
-  );
+  accountOptions();
   $("#signin").onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    const url = f.url.trim().replace(/\/$/, "");
-    if (
-      !/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) ||
-      !/^sb_publishable_[\w-]+$/.test(f.apikey.trim())
-    ) {
-      $("[role=alert]").textContent =
-        "Enter your Supabase URL and sb_publishable_ key.";
-      return;
-    }
-    Object.assign(config, { url, apikey: f.apikey.trim() });
     $(".primary").disabled = true;
     try {
       const s = await token({ email: f.email.trim(), password: f.password });
-      if (
-        (await api("/rest/v1/rpc/pulse_allowed", {}, s.access_token)) !== true
-      )
-        throw Error("This account is not authorized.");
-      localStorage.pulseConfig = JSON.stringify(config);
-      remember(s);
-      sessionStorage.removeItem("fitlogExpired");
-      location.reload();
+      await signedIn(s);
     } catch (err) {
       $("[role=alert]").textContent = err.message;
-      $(".primary").disabled = false;
+      $("#signin .primary").disabled = false;
     }
   };
 }
@@ -221,7 +203,7 @@ async function api(path, body, jwt) {
       // Non-JSON responses use the generic HTTP error below.
     }
     if (code === "invalid_credentials")
-      throw Error("Check your FitLog email and password. Use the login you created under Authentication → Users.");
+      throw Error("Check your FitLog email and password. Try resetting your sign-in password.");
     if (code === "email_not_confirmed")
       throw Error("Confirm your FitLog email before signing in.");
     if (res.status === 429)
@@ -247,15 +229,15 @@ async function checkOwner(s) {
   if (
     !active() ||
     s.user.id !== session.uid ||
-    (await api("/rest/v1/rpc/pulse_allowed", {}, s.access_token)) !== true
+    (await api("/rest/v1/rpc/fit_verified", {}, s.access_token)) !== true
   )
     throw Error("This account is not authorized.", { cause: "revoked" });
   if (!active()) throw Error("Signed out");
   remember(s);
 }
-function remember(s) {
+function remember(s,proof=session?.proof) {
   session = {
-    uid: s.user.id,
+    uid: s.user.id, proof,
     email: s.user.email,
     access: s.access_token,
     refresh: s.refresh_token,
@@ -264,20 +246,17 @@ function remember(s) {
   localStorage[key] = JSON.stringify(session);
 }
 const lock = (fn) => navigator.locks.request("pulse-data", fn);
-function transact(changes) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("records", "readwrite"),
-      store = tx.objectStore("records");
-    for (const r of changes) store.put(r);
-    const all = store.getAll();
-    tx.oncomplete = () => {
-      rows = all.result.sort(
-        (a, b) => a.stamp - b.stamp || a.id.localeCompare(b.id),
-      );
-      resolve();
-    };
-    tx.onabort = () => reject(tx.error);
+async function transact(changes) {
+  const sealed=await Promise.all(changes.map(vault.pack));
+  const encrypted=await new Promise((resolve,reject)=>{
+    const tx=db.transaction("records",sealed.length?"readwrite":"readonly");
+    const store=tx.objectStore("records");
+    for(const r of sealed)store.put(r);
+    const all=store.getAll();
+    tx.oncomplete=()=>resolve(all.result);
+    tx.onabort=()=>reject(tx.error);
   });
+  rows=(await Promise.all(encrypted.map(vault.unpack))).sort((a,b)=>a.stamp-b.stamp||a.id.localeCompare(b.id));
 }
 const active = () =>
   session &&
@@ -315,7 +294,7 @@ function status(s) {
   if ($("#state")) $("#state").textContent = s;
 }
 async function sync(manual = false) {
-  if (!active() || busy) return;
+  if (!active() || !unlocked || busy) return;
   if (!navigator.onLine) {
     status("Saved offline");
     return;
@@ -333,22 +312,23 @@ async function sync(manual = false) {
       const before = JSON.stringify(records());
       await lock(() => transact([]));
       if (!active()) return;
-      const pending = rows
-        .filter((r) => r.dirty)
-        .map(({ dirty, ...r }) => ({ ...r, owner_id: session.uid }));
-      const path = "/rest/v1/pulse_records";
+      const pending=await Promise.all(rows.filter(r=>r.dirty).map(async r=>{
+        const {id,stamp,box}=await vault.pack(r);
+        return {id,stamp,box,owner_id:session.uid};
+      }));
+      const path = "/rest/v1/fit_entries";
       for (let i = 0; i < pending.length; i += 250)
         await api(path, pending.slice(i, i + 250), session.access);
       const remote = [];
       for (;;) {
         const chunk = await api(
           path +
-            "?select=id,stamp,deleted,payload&order=id&limit=500&offset=" +
+            "?select=id,stamp,box&order=id&limit=500&offset=" +
             remote.length,
           null,
           session.access,
         );
-        remote.push(...chunk);
+        remote.push(...await Promise.all(chunk.map(vault.unpack)));
         if (chunk.length < 500) break;
       }
       await lock(async () => {
@@ -397,11 +377,11 @@ async function sync(manual = false) {
     busy = false;
   }
 }
-async function logout() {
+async function logout(deleted=false) {
   await lock(async () => {
     await transact([]);
     if (
-      !confirm(
+      !deleted && !confirm(
         rows.some((r) => r.dirty)
           ? "Unsynced records will be permanently lost. Sign out and erase them anyway?"
           : "Sign out and erase local health data?",
@@ -416,7 +396,7 @@ async function logout() {
     });
     sessionStorage.removeItem("fitlogAsked");
     localStorage.removeItem(key);
-    localStorage.removeItem("fitlogRange");
+    sessionStorage.removeItem("fitlogRange");
     main.replaceChildren();
     modal.close();
     modal.replaceChildren();
@@ -441,7 +421,7 @@ if ("serviceWorker" in navigator) {
   for (const event of ["input", "pointerdown", "keydown"])
     document.addEventListener(event, () => (interacted = true), { once: true });
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (controlled && !interacted && !modal.open && !recovering) location.reload();
+    if (controlled && !interacted && !modal.open && !recovering && !unlocked) location.reload();
     else if (controlled)
       toast("Update ready. Save your changes and reopen FitLog.");
   });
@@ -557,7 +537,7 @@ const keyOf = (t, x) =>
 const units = () => settings().unit || "kg";
 const factor = () => (units() === "kg" ? 1 : 2.2046226218);
 const showMass = (kg) => fmt(kg * factor()) + " " + units();
-let [range, from, until] = JSON.parse(localStorage.fitlogRange || '[7,"",""]');
+let [range, from, until] = JSON.parse(sessionStorage.fitlogRange || '[7,"",""]');
 function bounds() {
   return range === "Custom" ? [from, until] : [shift(1 - range), date];
 }
@@ -891,6 +871,9 @@ function settingsPage() {
       "<p>" +
         esc(session.email) +
         '</p><div class="tools">' +
+        '<p>Exports are unencrypted. Keep backups private. Your vault key is required after locking or reopening.</p>' +
+        (isAdmin ? btn("Service statistics","statistics")+btn("Import private RC9 records","legacy") : btn("Delete account","erase","danger")) +
+        btn("Lock vault","lock")+
         btn("Export JSON", "json") +
         btn("Export CSV", "csv") +
         btn("Import JSON / CSV", "import") +
@@ -1094,7 +1077,7 @@ function render() {
           return toast("Choose an ordered range up to 3,660 days.");
         from = start;
         until = end;
-        localStorage.fitlogRange = JSON.stringify([range, from, until]);
+        sessionStorage.fitlogRange = JSON.stringify([range, from, until]);
         render();
       };
 }
@@ -1936,7 +1919,7 @@ document.onclick = async (e) => {
           [from, until] = bounds();
           range = arg;
         } else range = +arg;
-        localStorage.fitlogRange = JSON.stringify([range, from, until]);
+        sessionStorage.fitlogRange = JSON.stringify([range, from, until]);
         render();
         break;
       }
@@ -1951,6 +1934,10 @@ document.onclick = async (e) => {
       case "sync":
         await sync(true);
         break;
+      case "statistics": await serviceTotals();break;
+      case "legacy": await importLegacy();break;
+      case "erase": await removeAccount();break;
+      case "lock": location.reload();break;
       case "logout":
         await logout();
         break;
@@ -2076,16 +2063,28 @@ function clock() {
 async function start() {
   if (!localStorage[key]) return login();
   session = JSON.parse(localStorage[key]);
-  const open = indexedDB.open("pulse-" + session.uid, 1);
+  login();
+  vaultForm(session.proof);
+}
+async function openJournal() {
+  const open = indexedDB.open("fitlog-sealed-" + session.uid, 1);
   open.onupgradeneeded = () =>
     open.result.createObjectStore("records", { keyPath: "id" });
   open.onerror = () => toast("Allow browser storage and reload.");
   open.onsuccess = async () => {
     db = open.result;
-    await transact([]);
+    try { await transact([]); }
+    catch { login(); $("#signin [role=alert]").textContent="Cannot read the local vault. Keep this device intact and verify your key.";return; }
     if (!active()) return location.reload();
+    unlocked=true;
     render();
-    sync().then(() => {
+    sync().then(async () => {
+      if (!active()) return;
+      try {
+        isAdmin=await api("/rest/v1/rpc/pulse_allowed",{},session.access)===true;
+        if(isAdmin&&page==="Settings"&&!modal.open)render();
+      } catch {}
+
       if (
         active() &&
         !profile() &&
