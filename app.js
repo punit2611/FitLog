@@ -56,8 +56,91 @@ const shift = (i) => {
   d.setDate(d.getDate() + i);
   return local(d).slice(0, 10);
 };
+const project = Object.freeze({"url": "https://gvdjnfpdpoyfchtjihwv.supabase.co", "apikey": "sb_publishable_KcXk4BNtNeTV5JsroHr63Q_JcnBWR2G"});
 const key = "pulseLogin",
-  config = JSON.parse(localStorage.pulseConfig || "null") || {"url": "https://gvdjnfpdpoyfchtjihwv.supabase.co", "apikey": "sb_publishable_KcXk4BNtNeTV5JsroHr63Q_JcnBWR2G"};
+  config = JSON.parse(localStorage.pulseConfig || "null") || { ...project };
+// Dashboard recovery emails use an implicit Supabase redirect. Never store
+// this session or send a recovery credential to a user-editable endpoint.
+function recoveryLink() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const query = new URLSearchParams(location.search);
+  if (!fragment.has("access_token") && !fragment.has("error") &&
+      !query.has("error") && fragment.get("type") !== "recovery") return false;
+  history.replaceState(null, "", location.pathname);
+  const valid = fragment.get("type") === "recovery" && !fragment.has("error");
+  const access = valid && fragment.get("access_token");
+  fragment.delete("refresh_token");
+  fragment.delete("access_token");
+  recoverPassword(access);
+  return true;
+}
+
+async function recoverPassword(access) {
+  login();
+  const form = document.getElementById("signin");
+  form.onsubmit = e => e.preventDefault();
+  const expired = "This link is invalid or expired. Request a new password recovery email.";
+  function finish(title, message) {
+    form.innerHTML = '<h2></h2><p role="status"></p><button type="button" class="primary">Return to FitLog</button>';
+    form.querySelector("h2").textContent = title;
+    form.querySelector("p").textContent = message;
+    form.querySelector("button").onclick = () => location.replace(location.pathname);
+  }
+  if (!access) return finish("Link unavailable", expired);
+  form.innerHTML = '<h2>Reset password</h2><p role="status">Checking your link…</p>';
+  const send = (path, method, body) => fetch(project.url + path, {
+    method, cache: "no-store", redirect: "error", credentials: "omit",
+    signal: AbortSignal.timeout(18000),
+    headers: { apikey: project.apikey, Authorization: "Bearer " + access,
+      "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  try {
+    const allowed = await send("/rest/v1/rpc/pulse_allowed", "POST", {});
+    if (!allowed.ok || (await allowed.json()) !== true)
+      return finish("Link unavailable", allowed.status >= 500 ?
+        "Could not verify your account. Request a fresh link when online." : expired);
+  } catch {
+    return finish("Connection problem", "Go online and request a fresh recovery link.");
+  }
+  form.innerHTML = `<h2>Reset password</h2><p>Choose a new FitLog password with at least 8 characters.</p>
+    <label>New password<input type="password" name="first" autocomplete="new-password" minlength="8" required></label>
+    <label>Confirm password<input type="password" name="second" autocomplete="new-password" minlength="8" required></label>
+    <div role="alert"></div><button class="primary">Update password</button>`;
+  const button = form.querySelector("button");
+  const error = form.querySelector("[role=alert]");
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (button.disabled) return;
+    const password = form.elements.first.value;
+    if (password.length < 8 || password !== form.elements.second.value) {
+      error.textContent = "Enter the same password in both fields, at least 8 characters long.";
+      return;
+    }
+    button.disabled = true;
+    error.textContent = "Updating…";
+    try {
+      const result = await send("/auth/v1/user", "PUT", { password });
+      if (result.ok) {
+        form.reset();
+        finish("Password updated", "Sign in to FitLog with your new password.");
+        await send("/auth/v1/logout?scope=local", "POST", {}).catch(() => {});
+        return;
+      }
+      if ([401,403].includes(result.status)) return finish("Link expired", expired);
+      const reason = await result.json().catch(() => ({}));
+      error.textContent = reason?.error_code === "same_password" ?
+        "Choose a password different from the current one." :
+        result.status === 429 ? "Wait a few minutes before trying again." :
+        "Password update rejected. Try a longer, unique password or request a fresh link.";
+    } catch {
+      error.textContent = "Could not confirm the update. Check your connection and try signing in.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 function login() {
   main.innerHTML = `<div class="gate"><header>${logo}</header><section class="login"><aside><div><small>PERSONAL HEALTH TRACKER</small><h1>Small steps.<br><em>Steady progress.</em></h1></div></aside>
  <form id="signin"><h2>Welcome back</h2><p>Sign in to JP's FitLog.</p>
@@ -358,7 +441,7 @@ if ("serviceWorker" in navigator) {
   for (const event of ["input", "pointerdown", "keydown"])
     document.addEventListener(event, () => (interacted = true), { once: true });
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (controlled && !interacted && !modal.open) location.reload();
+    if (controlled && !interacted && !modal.open && !recovering) location.reload();
     else if (controlled)
       toast("Update ready. Save your changes and reopen FitLog.");
   });
@@ -1974,7 +2057,11 @@ async function start() {
 window.onpageshow = (e) => {
   if (e.persisted && !active()) location.reload();
 };
-start();
+const recovering = recoveryLink();
+if (!recovering) start();
+window.addEventListener("hashchange", () => {
+  if (/^#(?:.*&)?(?:access_token|error|type=recovery)/.test(location.hash)) location.reload();
+});
 
 // Safari moves the visual viewport when its keyboard opens. Keep the dialog
 // and the focused field inside the visible area, above the submit action.
