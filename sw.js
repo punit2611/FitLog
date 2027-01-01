@@ -1,7 +1,7 @@
 // Increment the release on every deployment, including changes to data files.
 const scope = self.registration.scope;
 const prefix = "fitlog:" + scope + ":";
-const version = prefix + "9-recovery";
+const version = prefix + "9-entry";
 const files = [
   "./",
   "index.html",

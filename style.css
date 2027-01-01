@@ -1609,3 +1609,43 @@ footer{font-size:14px}
  nav button{padding-inline:0;font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* Keep the exercise and its working values together on a phone. */
+dialog .entry-types,dialog .pair.path {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 10px;
+  margin:10px 0;
+}
+.entry-types label,dialog .pair.path label {margin:0;min-width:0}
+.gym-entry .path label:nth-child(3),.food-entry .path label:nth-child(2){grid-column:1/-1}
+dialog :is(.gym-entry,.food-entry) :is(select,input[type=search]){
+  display:block; width:100%; min-width:0; max-width:100%;
+  margin:3px 0 0; padding:8px 10px; height:46px; min-height:46px;
+}
+dialog .step {align-items:center;gap:6px;margin:9px 0}
+dialog .step label{
+  display:grid;grid-template-columns:minmax(72px,1fr) minmax(82px,1.3fr);
+  align-items:center;gap:6px;min-width:0;margin:0;
+}
+dialog .step input{
+  text-align:center; font-size:18px; font-weight:600;
+  font-variant-numeric:tabular-nums; padding:8px 4px; height:48px;
+  margin:0; min-width:0; width:100%;color:var(--text-main);
+}
+dialog .step button{
+  min-width:44px;min-height:46px;width:46px;height:46px;padding:0;
+  border-radius:14px;line-height:1;
+}
+dialog .step input::selection{background:var(--accent-primary);color:var(--text-on-copper)}
+dialog .gym-entry #live,dialog .food-entry #live {margin-block:12px}
+dialog .quick:empty{display:none}
+dialog .quick:not(:empty){margin-bottom:14px}
+dialog .gym-entry #body>label:last-of-type{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}
+dialog .gym-entry input[type=time]{width:auto;flex:1;margin:0;min-width:0;height:46px}
+dialog .step input:focus{outline:2px solid var(--accent-primary);outline-offset:2px}
+@media(max-width:360px){
+  dialog .step{gap:4px}
+  dialog .step button{width:44px}
+  dialog .step label{font-size:14px;grid-template-columns:minmax(0,1fr) minmax(76px,1.2fr)}
+}

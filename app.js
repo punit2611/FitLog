@@ -1104,6 +1104,8 @@ function values(f) {
   let obj = Object.fromEntries(new FormData(f));
   for (const input of f.querySelectorAll("input[type=number]"))
     obj[input.name] = input.valueAsNumber;
+  for (const input of f.querySelectorAll("[data-amount]"))
+    obj[input.name] = Number(input.value);
   return obj;
 }
 function formBox(title, r = {}) {
@@ -1134,14 +1136,53 @@ function submit(f, fn) {
 const timeField = (r) =>
   field("Time", "time", r.time || local().slice(11), "time");
 function stepper(label, k, v, step = 1, min = 0) {
-  return (
-    '<div class="step">' +
-    num(label, k, v, min) +
-    btn("−", "step:" + k + ":-" + step) +
-    btn("+", "step:" + k + ":" + step) +
-    "</div>"
-  );
+  const whole = k === "sets" || k === "reps";
+  return `<div class="step">
+    <label>${esc(label)}<input required type="text" name="${k}" data-amount
+      data-min="${min}" inputmode="${whole ? "numeric" : "decimal"}"
+      autocomplete="off" value="${esc(v)}" placeholder="0"></label>
+    <button type="button" aria-label="Decrease ${esc(label)}" data-action="step:${k}:-${step}">−</button>
+    <button type="button" aria-label="Increase ${esc(label)}" data-action="step:${k}:${step}">+</button>
+  </div>`;
 }
+// First tap replaces the previous amount. Further taps can position the caret.
+let tappedNumber;
+document.addEventListener("pointerdown", ({target}) => {
+  tappedNumber = target.matches("input[data-amount],input[type=number]") &&
+    target !== document.activeElement ? target : null;
+}, true);
+document.addEventListener("click", ({target}) => {
+  if (target === tappedNumber && target === document.activeElement) {
+    const before = target.value;
+    requestAnimationFrame(() => {
+      if (target === document.activeElement && target.value === before) target.select();
+    });
+  }
+  tappedNumber = null;
+}, true);
+document.addEventListener("focusin", ({target}) => {
+  if (target.matches('input[data-amount],input[type=number]') && target.value)
+    target.select();
+});
+function checkAmount(input) {
+  const whole = input.inputMode === "numeric";
+  const text = input.value;
+  const value = Number(text);
+  const valid = (whole ? /^[0-9]+$/ : /^(?:[0-9]+[.]?[0-9]*|[.][0-9]+)$/).test(text)
+    && Number.isFinite(value) && value >= Number(input.dataset.min)
+    && (!whole || Number.isSafeInteger(value));
+  input.setCustomValidity(valid || !text ? "" : whole ?
+    "Enter a whole number of at least 1." : "Enter a number of at least " + input.dataset.min + ".");
+}
+modal.addEventListener("input", ({target}) => {
+  if (!target.matches("[data-amount]")) return;
+  if (target.value.includes(",")) {
+    const cursor = target.selectionStart;
+    target.value = target.value.replace(",", ".");
+    target.setSelectionRange(cursor, cursor);
+  }
+  checkAmount(target);
+}, true);
 function custom(type, r = {}) {
   const food = type === "Food",
     f = formBox(food ? "Custom food" : "Custom exercise", r);
@@ -1309,6 +1350,12 @@ function editor(type, r = {}, initial) {
       : source[idx].slice(3, 7);
   }
   function preview() {
+    if (food) checkAmount(el.grams);
+    const incomplete = f.querySelector("[data-amount]:invalid");
+    if (incomplete) {
+      $(food ? "#live" : "#live strong").textContent = incomplete.validationMessage;
+      return;
+    }
     if (food) {
       const a = { grams: grams(), values: macros() };
       $("#live").innerHTML =
@@ -1321,19 +1368,15 @@ function editor(type, r = {}, initial) {
         (foodName(source[idx]) === library[11][0]
           ? fmt(a.grams * 0.75) + " g creatine"
           : "");
-    } else
-      $("#live").innerHTML =
-        "<strong>" +
-        esc(el.setType.value) +
-        " · " +
-        fmt(+el.sets.value * el.reps.value * el.kg.value) +
-        " " +
-        units() +
-        " volume</strong>" +
-        progress(title(idx));
+    } else {
+      const volume = fmt(+el.sets.value * el.reps.value * el.kg.value);
+      $("#live strong").textContent = el.setType.value + " · " + volume + " " + units() + " volume";
+    }
   }
   function choose(i) {
     idx = i;
+    // History depends on the exercise, not each keystroke in the set.
+    if (!food) $("#live").innerHTML = "<strong></strong>" + progress(title(i));
     const selected = path(i);
     let list = source;
     $(".path").innerHTML = keys
@@ -1409,7 +1452,27 @@ function editor(type, r = {}, initial) {
       el.grams.value = el.portion.selectedIndex ? 1 : unitSize();
     preview();
   };
-  if (!food) trainingSelect(f, r, "Gym");
+  f.classList.add(food ? "food-entry" : "gym-entry");
+  const body = f.querySelector("#body");
+  if (!food) {
+    trainingSelect(f, r, "Gym");
+    const row = document.createElement("div");
+    row.className = "entry-types";
+    row.append(el.kind.closest("label"), el.setType.closest("label"));
+    body.prepend(row);
+  }
+  body.append(body.querySelector("[data-action=star]").parentElement);
+  const quick = body.querySelector(".quick");
+  const search = body.querySelector("input[type=search]");
+  const more = body.querySelector("[data-action=star]").parentElement;
+  more.before(quick);
+  search.addEventListener("input", () => {
+    if (search.value) search.after(quick);
+    else more.before(quick);
+  });
+  f.addEventListener("click", e => {
+    if (e.target.closest('[data-action^="pick:"]')) more.before(quick);
+  });
   choose(idx);
   submit(f, async (x) => {
     const data = { type, id: r.id, time: x.time, path: path(idx) };
@@ -1862,8 +1925,8 @@ document.onclick = async (e) => {
       case "step": {
         const el = b.closest("form").elements[arg];
         el.value = +Math.max(
-          +el.min,
-          +el.value + Number(b.dataset.action.split(":")[2]),
+          +(el.dataset.min ?? el.min),
+          (el.validity.valid ? Number(el.value) : 0) + Number(b.dataset.action.split(":")[2]),
         ).toFixed(6);
         el.dispatchEvent(new Event("input", { bubbles: true }));
         break;
